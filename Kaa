@@ -1,0 +1,345 @@
+--[[
+    TranslateAll — สคริปต์เดียวจบ
+    - สร้าง RemoteFunction อัตโนมัติ
+    - สร้าง UI ฝั่ง Client ผ่าน RemoteEvent
+    - แปลข้อความเป็นภาษาไทยผ่าน Google Translate (cache)
+    - หน้าต่างลากได้, เปิด/ปิดได้, คัดลอกผลลัพธ์ได้
+]]
+
+local HttpService       = game:GetService("HttpService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players           = game:GetService("Players")
+
+-- ============================================================
+-- ส่วนที่ 1: RemoteFunction สำหรับแปล
+-- ============================================================
+local translateRemote = ReplicatedStorage:FindFirstChild("TranslateRemote")
+if not translateRemote then
+    translateRemote = Instance.new("RemoteFunction")
+    translateRemote.Name = "TranslateRemote"
+    translateRemote.Parent = ReplicatedStorage
+end
+
+-- RemoteEvent สำหรับสั่งให้ Client สร้าง UI
+local buildUIRemote = ReplicatedStorage:FindFirstChild("BuildTranslateUI")
+if not buildUIRemote then
+    buildUIRemote = Instance.new("RemoteEvent")
+    buildUIRemote.Name = "BuildTranslateUI"
+    buildUIRemote.Parent = ReplicatedStorage
+end
+
+-- ============================================================
+-- ส่วนที่ 2: ระบบแปล (Server)
+-- ============================================================
+local cache = {}
+
+local function translateToThai(text)
+    if text == "" then return "" end
+    if cache[text] then return cache[text] end
+
+    local ok, result = pcall(function()
+        local url = string.format(
+            "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=th&dt=t&q=%s",
+            HttpService:UrlEncode(text)
+        )
+        local body = HttpService:GetAsync(url)
+        local decoded = HttpService:JSONDecode(body)
+
+        local out = ""
+        for _, seg in ipairs(decoded[1]) do
+            if seg[1] then out = out .. seg[1] end
+        end
+        return out
+    end)
+
+    if ok and result and result ~= "" then
+        cache[text] = result
+        return result
+    end
+    return "[แปลไม่สำเร็จ] " .. text
+end
+
+translateRemote.OnServerInvoke = function(player, text)
+    if type(text) ~= "string" then return "" end
+    if #text > 500 then text = string.sub(text, 1, 500) end
+    return translateToThai(text)
+end
+
+-- ============================================================
+-- ส่วนที่ 3: UI ฝั่ง Client (สร้างผ่าน LocalScript อัตโนมัติ)
+-- ============================================================
+local UI_CODE = [==[
+local Players           = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService      = game:GetService("TweenService")
+
+local player    = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local remote    = ReplicatedStorage:WaitForChild("TranslateRemote")
+
+-- ===== ScreenGui =====
+local gui = Instance.new("ScreenGui")
+gui.Name = "TranslateUI"
+gui.ResetOnSpawn = false
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Parent = playerGui
+
+-- ===== ปุ่มเปิด/ปิด =====
+local toggleBtn = Instance.new("TextButton")
+toggleBtn.Size = UDim2.new(0, 130, 0, 44)
+toggleBtn.Position = UDim2.new(1, -150, 1, -60)
+toggleBtn.BackgroundColor3 = Color3.fromRGB(45, 120, 220)
+toggleBtn.TextColor3 = Color3.new(1, 1, 1)
+toggleBtn.Font = Enum.Font.GothamBold
+toggleBtn.TextSize = 16
+toggleBtn.Text = "🌐 แปลภาษา"
+toggleBtn.BorderSizePixel = 0
+toggleBtn.Parent = gui
+Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(0, 10)
+
+-- ===== หน้าต่างหลัก =====
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 420, 0, 360)
+frame.Position = UDim2.new(0.5, -210, 0.5, -180)
+frame.BackgroundColor3 = Color3.fromRGB(30, 34, 45)
+frame.BorderSizePixel = 0
+frame.Visible = false
+frame.Active = true
+frame.Draggable = true
+frame.Parent = gui
+Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 12)
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(80, 140, 255)
+stroke.Thickness = 2
+stroke.Parent = frame
+
+-- ===== Title Bar =====
+local titleBar = Instance.new("Frame")
+titleBar.Size = UDim2.new(1, 0, 0, 40)
+titleBar.BackgroundColor3 = Color3.fromRGB(45, 120, 220)
+titleBar.BorderSizePixel = 0
+titleBar.Parent = frame
+Instance.new("UICorner", titleBar).CornerRadius = UDim.new(0, 12)
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -50, 1, 0)
+title.Position = UDim2.new(0, 15, 0, 0)
+title.BackgroundTransparency = 1
+title.TextColor3 = Color3.new(1, 1, 1)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 18
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Text = "🌐 แปลภาษาไทย"
+title.Parent = titleBar
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 30, 0, 30)
+closeBtn.Position = UDim2.new(1, -36, 0, 5)
+closeBtn.BackgroundColor3 = Color3.fromRGB(220, 60, 60)
+closeBtn.TextColor3 = Color3.new(1, 1, 1)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 16
+closeBtn.Text = "✕"
+closeBtn.BorderSizePixel = 0
+closeBtn.Parent = titleBar
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 8)
+
+-- ===== Source Label =====
+local srcLabel = Instance.new("TextLabel")
+srcLabel.Size = UDim2.new(1, -30, 0, 22)
+srcLabel.Position = UDim2.new(0, 15, 0, 48)
+srcLabel.BackgroundTransparency = 1
+srcLabel.TextColor3 = Color3.fromRGB(180, 200, 230)
+srcLabel.Font = Enum.Font.GothamBold
+srcLabel.TextSize = 14
+srcLabel.TextXAlignment = Enum.TextXAlignment.Left
+srcLabel.Text = "ข้อความต้นฉบับ:"
+srcLabel.Parent = frame
+
+-- ===== TextBox =====
+local srcBox = Instance.new("TextBox")
+srcBox.Size = UDim2.new(1, -30, 0, 70)
+srcBox.Position = UDim2.new(0, 15, 0, 74)
+srcBox.BackgroundColor3 = Color3.fromRGB(20, 24, 34)
+srcBox.TextColor3 = Color3.new(1, 1, 1)
+srcBox.PlaceholderText = "พิมพ์ข้อความที่ต้องการแปล..."
+srcBox.PlaceholderColor3 = Color3.fromRGB(120, 130, 150)
+srcBox.Font = Enum.Font.Gotham
+srcBox.TextSize = 14
+srcBox.TextWrapped = true
+srcBox.TextXAlignment = Enum.TextXAlignment.Left
+srcBox.TextYAlignment = Enum.TextYAlignment.Top
+srcBox.ClearTextOnFocus = false
+srcBox.BorderSizePixel = 0
+srcBox.Text = ""
+srcBox.Parent = frame
+Instance.new("UICorner", srcBox).CornerRadius = UDim.new(0, 8)
+
+local pad = Instance.new("UIPadding")
+pad.PaddingTop = UDim.new(0, 8)
+pad.PaddingLeft = UDim.new(0, 8)
+pad.PaddingRight = UDim.new(0, 8)
+pad.Parent = srcBox
+
+local stroke2 = Instance.new("UIStroke")
+stroke2.Color = Color3.fromRGB(80, 140, 255)
+stroke2.Thickness = 1
+stroke2.Parent = srcBox
+
+-- ===== ปุ่มแปล =====
+local translateBtn = Instance.new("TextButton")
+translateBtn.Size = UDim2.new(1, -30, 0, 40)
+translateBtn.Position = UDim2.new(0, 15, 0, 152)
+translateBtn.BackgroundColor3 = Color3.fromRGB(0, 170, 90)
+translateBtn.TextColor3 = Color3.new(1, 1, 1)
+translateBtn.Font = Enum.Font.GothamBold
+translateBtn.TextSize = 16
+translateBtn.Text = "🔁 แปลเป็นภาษาไทย"
+translateBtn.BorderSizePixel = 0
+translateBtn.Parent = frame
+Instance.new("UICorner", translateBtn).CornerRadius = UDim.new(0, 8)
+
+-- ===== Result Label =====
+local resLabel = Instance.new("TextLabel")
+resLabel.Size = UDim2.new(1, -30, 0, 22)
+resLabel.Position = UDim2.new(0, 15, 0, 200)
+resLabel.BackgroundTransparency = 1
+resLabel.TextColor3 = Color3.fromRGB(180, 200, 230)
+resLabel.Font = Enum.Font.GothamBold
+resLabel.TextSize = 14
+resLabel.TextXAlignment = Enum.TextXAlignment.Left
+resLabel.Text = "ผลลัพธ์ (ไทย):"
+resLabel.Parent = frame
+
+-- ===== Result Box =====
+local resBox = Instance.new("Frame")
+resBox.Size = UDim2.new(1, -30, 0, 120)
+resBox.Position = UDim2.new(0, 15, 0, 226)
+resBox.BackgroundColor3 = Color3.fromRGB(20, 24, 34)
+resBox.BorderSizePixel = 0
+resBox.Parent = frame
+Instance.new("UICorner", resBox).CornerRadius = UDim.new(0, 8)
+
+local stroke3 = Instance.new("UIStroke")
+stroke3.Color = Color3.fromRGB(0, 170, 90)
+stroke3.Thickness = 1
+stroke3.Parent = resBox
+
+local resText = Instance.new("TextLabel")
+resText.Size = UDim2.new(1, -16, 1, -16)
+resText.Position = UDim2.new(0, 8, 0, 8)
+resText.BackgroundTransparency = 1
+resText.TextColor3 = Color3.fromRGB(230, 240, 255)
+resText.Font = Enum.Font.Gotham
+resText.TextSize = 15
+resText.TextWrapped = true
+resText.TextXAlignment = Enum.TextXAlignment.Left
+resText.TextYAlignment = Enum.TextYAlignment.Top
+resText.Text = "ผลลัพธ์จะแสดงที่นี่..."
+resText.Parent = resBox
+
+-- ===== ปุ่มคัดลอก =====
+local copyBtn = Instance.new("TextButton")
+copyBtn.Size = UDim2.new(0, 100, 0, 26)
+copyBtn.Position = UDim2.new(1, -115, 0, 200)
+copyBtn.BackgroundColor3 = Color3.fromRGB(80, 140, 255)
+copyBtn.TextColor3 = Color3.new(1, 1, 1)
+copyBtn.Font = Enum.Font.GothamBold
+copyBtn.TextSize = 13
+copyBtn.Text = "📋 คัดลอก"
+copyBtn.BorderSizePixel = 0
+copyBtn.Parent = frame
+Instance.new("UICorner", copyBtn).CornerRadius = UDim.new(0, 6)
+
+-- ===== เปิด/ปิด =====
+local function setVisible(v)
+    frame.Visible = v
+    if v then
+        frame.Size = UDim2.new(0, 0, 0, 0)
+        TweenService:Create(frame, TweenInfo.new(0.25, Enum.EasingStyle.Back), {
+            Size = UDim2.new(0, 420, 0, 360)
+        }):Play()
+    end
+end
+
+toggleBtn.MouseButton1Click:Connect(function() setVisible(not frame.Visible) end)
+closeBtn.MouseButton1Click:Connect(function() setVisible(false) end)
+
+-- ===== แปล =====
+local isTranslating = false
+
+translateBtn.MouseButton1Click:Connect(function()
+    if isTranslating then return end
+    local text = srcBox.Text
+    if text == "" then
+        resText.Text = "⚠️ กรุณาพิมพ์ข้อความก่อน"
+        resText.TextColor3 = Color3.fromRGB(255, 200, 80)
+        return
+    end
+
+    isTranslating = true
+    translateBtn.Text = "⏳ กำลังแปล..."
+    translateBtn.BackgroundColor3 = Color3.fromRGB(120, 120, 120)
+    resText.Text = "กำลังแปล..."
+    resText.TextColor3 = Color3.fromRGB(180, 200, 230)
+
+    task.spawn(function()
+        local ok, result = pcall(function()
+            return remote:InvokeServer(text)
+        end)
+
+        if ok and result and result ~= "" then
+            resText.Text = result
+            resText.TextColor3 = Color3.fromRGB(230, 240, 255)
+        else
+            resText.Text = "❌ แปลไม่สำเร็จ กรุณาลองใหม่"
+            resText.TextColor3 = Color3.fromRGB(255, 120, 120)
+        end
+
+        translateBtn.Text = "🔁 แปลเป็นภาษาไทย"
+        translateBtn.BackgroundColor3 = Color3.fromRGB(0, 170, 90)
+        isTranslating = false
+    end)
+end)
+
+-- ===== คัดลอก =====
+copyBtn.MouseButton1Click:Connect(function()
+    if resText.Text ~= "" and resText.Text ~= "ผลลัพธ์จะแสดงที่นี่..." then
+        if setclipboard then
+            setclipboard(resText.Text)
+            copyBtn.Text = "✅ คัดลอกแล้ว"
+            task.wait(1)
+            copyBtn.Text = "📋 คัดลอก"
+        end
+    end
+end)
+]==]
+
+-- ============================================================
+-- ส่วนที่ 4: สร้าง LocalScript ลงใน PlayerScripts ของผู้เล่น
+-- ============================================================
+local function createUIForPlayer(player)
+    local playerScripts = player:WaitForChild("PlayerScripts")
+    -- ลบของเก่า
+    local old = playerScripts:FindFirstChild("TranslateUI_Local")
+    if old then old:Destroy() end
+
+    local ls = Instance.new("LocalScript")
+    ls.Name = "TranslateUI_Local"
+    ls.Source = UI_CODE
+    ls.Parent = playerScripts
+end
+
+local function onPlayerAdded(player)
+    -- รอ PlayerScripts พร้อม
+    player:WaitForChild("PlayerScripts")
+    createUIForPlayer(player)
+end
+
+Players.PlayerAdded:Connect(onPlayerAdded)
+for _, p in ipairs(Players:GetPlayers()) do
+    onPlayerAdded(p)
+end
+
+print("[TranslateAll] โหลดเรียบร้อย ✅ เปิด HttpService แล้วหรือยัง?")
